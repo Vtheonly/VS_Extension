@@ -1,0 +1,39 @@
+name: Obsidian real-vault baseline
+on:
+  push:
+    branches: [feat/obsidian-studio-verification]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check out reference vault (read-only fixture)
+        uses: actions/checkout@v4
+        with:
+          repository: Vtheonly/Obsidian_Notes
+          path: reference-vault
+          persist-credentials: false
+      - name: Install declared development dependencies
+        run: npm install --include=dev --no-audit --no-fund
+      - name: Compile existing extension
+        run: npm run compile
+      - name: Inventory actual vault and produce integrity manifest
+        if: always()
+        run: python3 tests/obsidian_vault_baseline.py reference-vault --output vault-baseline.json
+      - name: Upload vault inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-vault-baseline
+          path: vault-baseline.json
+          if-no-files-found: warn
