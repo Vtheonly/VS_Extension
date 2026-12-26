@@ -46,6 +46,8 @@ const webviewContent_1 = require("./webviewContent");
 const SelectionStateManager_1 = require("./services/SelectionStateManager");
 const PurificationService_1 = require("./services/PurificationService");
 const SkeletonizerService_1 = require("./services/SkeletonizerService");
+const NotebookCleanerService_1 = require("./services/NotebookCleanerService");
+const concurrency_1 = require("./core/concurrency");
 // Service models
 const VaultSplitter_1 = require("./services/VaultSplitter");
 const VaultMerger_1 = require("./services/VaultMerger");
@@ -59,7 +61,7 @@ const ALLOWED_EXTENSIONS = new Set([
     '.fish', '.ps1', '.bat', '.cmd', '.html', '.htm', '.css', '.scss',
     '.sass', '.less', '.xml', '.yaml', '.yml', '.toml', '.ini', '.cfg',
     '.conf', '.config', '.md', '.markdown', '.rst', '.tex', '.sql', '.r',
-    '.R', '.m', '.pl', '.pm', '.lua', '.vim', '.vimrc',
+    '.R', '.m', '.pl', '.pm', '.lua', '.vim', '.vimrc', '.ipynb', '.IPYNB',
 ]);
 const ALLOWED_FILENAMES = new Set([
     'Dockerfile', 'Makefile', 'README', 'LICENSE', 'CHANGELOG',
@@ -68,7 +70,7 @@ const ALLOWED_FILENAMES = new Set([
 ]);
 const EXCLUDE_DIRS = new Set([
     '.git', 'node_modules', 'venv', '.ven', '.venv', '__pycache__',
-    'dist', 'build', 'target', '.idea', '.vscode'
+    'dist', 'build', 'target', '.idea', '.vscode', '.ipynb_checkpoints'
 ]);
 const ACTIVE_PROFILE_KEY = 'smartExporter.activeProfiles';
 const fileScanner = new FileScanner_1.FileScanner(ALLOWED_EXTENSIONS, ALLOWED_FILENAMES, EXCLUDE_DIRS);
@@ -537,7 +539,9 @@ function activate(context) {
                     try {
                         const rootPath = message.rootPath;
                         let relFiles = message.files;
-                        const tOpts = message.transformOpts;
+                        const tOpts = message.transformOpts || {};
+                        const shouldCleanNotebooks = tOpts.cleanNotebooks !== false;
+                        const skeletonMode = tOpts.skeletonMode || 'none';
                         let excludedCount = 0;
                         let excludedLines = 0;
                         let mdExcluded = 0;
@@ -547,56 +551,75 @@ function activate(context) {
                                 removeLockfiles: tOpts.removeLockfiles,
                                 removeDumps: true,
                             });
-                            for (const rem of filterRes.removed) {
+                            const remStats = await (0, concurrency_1.mapWithConcurrency)(filterRes.removed, 24, async (rem) => {
                                 try {
                                     const src = await fs.promises.readFile(path.join(rootPath, rem), 'utf8');
-                                    excludedLines += SkeletonizerService_1.SkeletonizerService.countLines(src);
-                                    if (rem.endsWith('.md'))
-                                        mdExcluded++;
+                                    return { lines: SkeletonizerService_1.SkeletonizerService.countLines(src), isMd: rem.endsWith('.md') };
                                 }
-                                catch { }
+                                catch {
+                                    return { lines: 0, isMd: false };
+                                }
+                            });
+                            for (const s of remStats) {
+                                excludedLines += s.lines;
+                                if (s.isMd)
+                                    mdExcluded++;
                             }
                             excludedCount = filterRes.removed.length;
                             relFiles = filterRes.kept;
                         }
                         const metrics = [];
                         const folderLineCounts = new Map();
-                        for (const rel of relFiles) {
+                        const loadedFiles = await (0, concurrency_1.mapWithConcurrency)(relFiles, 24, async (rel) => {
                             try {
                                 const src = await fs.promises.readFile(path.join(rootPath, rel), 'utf8');
-                                const folder = path.dirname(rel);
-                                folderLineCounts.set(folder, (folderLineCounts.get(folder) || 0) + SkeletonizerService_1.SkeletonizerService.countLines(src));
+                                const cleaned = (shouldCleanNotebooks && NotebookCleanerService_1.NotebookCleanerService.isNotebookFile(rel))
+                                    ? NotebookCleanerService_1.NotebookCleanerService.cleanNotebook(src)
+                                    : src;
+                                return {
+                                    rel,
+                                    src,
+                                    cleaned,
+                                    cleanedLines: SkeletonizerService_1.SkeletonizerService.countLines(cleaned),
+                                    ok: true
+                                };
                             }
-                            catch { }
+                            catch {
+                                return { rel, src: '', cleaned: '', cleanedLines: 0, ok: false };
+                            }
+                        });
+                        for (const item of loadedFiles) {
+                            if (!item.ok)
+                                continue;
+                            const folder = path.dirname(item.rel);
+                            folderLineCounts.set(folder, (folderLineCounts.get(folder) || 0) + item.cleanedLines);
                         }
-                        for (const rel of relFiles) {
-                            try {
-                                const src = await fs.promises.readFile(path.join(rootPath, rel), 'utf8');
-                                const linesBefore = SkeletonizerService_1.SkeletonizerService.countLines(src);
-                                const bytesBefore = Buffer.byteLength(src, 'utf8');
-                                const ext = path.extname(rel);
-                                const folder = path.dirname(rel);
-                                let transformed = src;
-                                if (tOpts.skeletonize && tOpts.skeletonMode !== 'none') {
-                                    const shouldSkel = tOpts.skeletonMode !== 'medium' || (folderLineCounts.get(folder) || 0) > 200;
-                                    if (shouldSkel) {
-                                        transformed = SkeletonizerService_1.SkeletonizerService.skeletonizeCode(src, ext, tOpts.skeletonMode);
-                                    }
+                        for (const item of loadedFiles) {
+                            if (!item.ok)
+                                continue;
+                            const linesBefore = SkeletonizerService_1.SkeletonizerService.countLines(item.src);
+                            const bytesBefore = Buffer.byteLength(item.src, 'utf8');
+                            const ext = path.extname(item.rel);
+                            const folder = path.dirname(item.rel);
+                            let transformed = item.cleaned;
+                            if (tOpts.skeletonize && skeletonMode !== 'none') {
+                                const shouldSkel = skeletonMode !== 'medium' || (folderLineCounts.get(folder) || 0) > 200;
+                                if (shouldSkel) {
+                                    transformed = SkeletonizerService_1.SkeletonizerService.skeletonizeCode(transformed, ext, skeletonMode);
                                 }
-                                const linesAfter = SkeletonizerService_1.SkeletonizerService.countLines(transformed);
-                                const bytesAfter = Buffer.byteLength(transformed, 'utf8');
-                                metrics.push({
-                                    relPath: rel,
-                                    linesBefore,
-                                    linesAfter,
-                                    bytesBefore,
-                                    bytesAfter,
-                                    modified: transformed !== src
-                                });
                             }
-                            catch { }
+                            const linesAfter = SkeletonizerService_1.SkeletonizerService.countLines(transformed);
+                            const bytesAfter = Buffer.byteLength(transformed, 'utf8');
+                            metrics.push({
+                                relPath: item.rel,
+                                linesBefore,
+                                linesAfter,
+                                bytesBefore,
+                                bytesAfter,
+                                modified: transformed !== item.src
+                            });
                         }
-                        const report = SkeletonizerService_1.SkeletonizerService.generateReport(tOpts.skeletonMode, metrics, excludedCount, excludedLines, mdExcluded);
+                        const report = SkeletonizerService_1.SkeletonizerService.generateReport(skeletonMode, metrics, excludedCount, excludedLines, mdExcluded);
                         panel.webview.postMessage({ command: 'pipelinePreviewReport', report });
                     }
                     catch (err) {

@@ -12,6 +12,7 @@ export interface ExportTransformOptions {
     removeLockfiles: boolean;
     skeletonize: boolean;
     skeletonMode: SkeletonMode;
+    cleanNotebooks?: boolean;
 }
 
 export interface IExportPipeline {

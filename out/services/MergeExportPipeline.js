@@ -40,6 +40,8 @@ const os = __importStar(require("os"));
 const vscode = __importStar(require("vscode"));
 const PurificationService_1 = require("./PurificationService");
 const SkeletonizerService_1 = require("./SkeletonizerService");
+const NotebookCleanerService_1 = require("./NotebookCleanerService");
+const concurrency_1 = require("../core/concurrency");
 class MergeExportPipeline {
     async execute(absPaths, rootPath, mode, limitKB, transformOpts) {
         let relPaths = absPaths.map(p => path.relative(rootPath, p).replace(/\\/g, '/'));
@@ -52,6 +54,7 @@ class MergeExportPipeline {
             });
             relPaths = result.kept;
         }
+        const shouldCleanNotebooks = transformOpts?.cleanNotebooks !== false;
         const projectName = path.basename(rootPath);
         const dateStr = new Date().toISOString().replace(/T/, ' ').replace(/\..+/, '');
         const timestamp = dateStr.replace(/[: ]/g, '-');
@@ -67,16 +70,24 @@ class MergeExportPipeline {
             title: "Reading & transforming export files...",
             cancellable: false
         }, async () => {
-            for (const rel of relPaths) {
+            const readResults = await (0, concurrency_1.mapWithConcurrency)(relPaths, 24, async (rel) => {
                 try {
                     let content = await fs.promises.readFile(path.join(rootPath, rel), 'utf8');
-                    const folder = path.dirname(rel);
-                    folderLineCounts.set(folder, (folderLineCounts.get(folder) || 0) + SkeletonizerService_1.SkeletonizerService.countLines(content));
-                    fileContents.set(rel, content);
+                    if (shouldCleanNotebooks && NotebookCleanerService_1.NotebookCleanerService.isNotebookFile(rel)) {
+                        content = NotebookCleanerService_1.NotebookCleanerService.cleanNotebook(content);
+                    }
+                    return { rel, content, lineCount: SkeletonizerService_1.SkeletonizerService.countLines(content), ok: true };
                 }
                 catch {
-                    fileContents.set(rel, '// [Error reading file]');
+                    return { rel, content: '// [Error reading file]', lineCount: 0, ok: false };
                 }
+            });
+            for (const item of readResults) {
+                if (item.ok) {
+                    const folder = path.dirname(item.rel);
+                    folderLineCounts.set(folder, (folderLineCounts.get(folder) || 0) + item.lineCount);
+                }
+                fileContents.set(item.rel, item.content);
             }
             // Apply Skeletonizer on copy
             if (transformOpts?.skeletonize && transformOpts.skeletonMode !== 'none') {
@@ -260,9 +271,9 @@ class MergeExportPipeline {
             '.scss': 'scss', '.sass': 'sass', '.less': 'less', '.xml': 'xml',
             '.yaml': 'yaml', '.yml': 'yaml', '.toml': 'toml', '.json': 'json',
             '.md': 'markdown', '.sql': 'sql', '.r': 'r', '.R': 'r',
-            '.lua': 'lua', '.tex': 'latex',
+            '.lua': 'lua', '.tex': 'latex', '.ipynb': 'json',
         };
-        return map[path.extname(filePath)] || 'text';
+        return map[path.extname(filePath).toLowerCase()] || 'text';
     }
 }
 exports.MergeExportPipeline = MergeExportPipeline;

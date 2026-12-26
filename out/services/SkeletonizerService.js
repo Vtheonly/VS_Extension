@@ -52,6 +52,7 @@ const TYPE_NAMES = {
     ".sql": "SQL Schema / Procs (.sql)",
     ".json": "JSON Manifest (.json)",
     ".md": "Markdown (.md)",
+    ".ipynb": "Jupyter Notebook (.ipynb)",
 };
 class SkeletonizerService {
     static countLines(text) {

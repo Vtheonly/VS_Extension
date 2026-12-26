@@ -6,7 +6,7 @@ const BUILD_DIR_PATTERNS = [
   /^(coverage|\.nyc_output|playwright-report|test-results|blob-report)$/i,
   /^(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.nox|\.venv|venv|env)$/i,
   /^(node_modules|\.gradle|\.cxx|CMakeFiles|obj|bin|\.eggs|.*\.egg-info)$/i,
-  /^(\.idea|\.vscode-test|\.Spotlight-V100|\.Trashes)$/i,
+  /^(\.idea|\.vscode-test|\.Spotlight-V100|\.Trashes|\.ipynb_checkpoints)$/i,
 ];
 
 const COMPILED_EXTS = new Set([

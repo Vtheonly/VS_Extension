@@ -36,6 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.FileScanner = void 0;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
+const concurrency_1 = require("../core/concurrency");
 class FileScanner {
     constructor(allowedExtensions, allowedFilenames, excludeDirs) {
         this.allowedExtensions = allowedExtensions;
@@ -52,6 +53,7 @@ class FileScanner {
                 // Fail-safe file access bounds handling
             }
         }
+        results.sort();
         return results;
     }
     isDefaultIncluded(filePath, rootPath) {
@@ -84,18 +86,61 @@ class FileScanner {
         return false;
     }
     async traverse(currentPath, results) {
-        const stat = await fs.promises.stat(currentPath);
+        let stat;
+        try {
+            stat = await fs.promises.stat(currentPath);
+        }
+        catch {
+            return;
+        }
         if (stat.isDirectory()) {
             if (this.excludeDirs.has(path.basename(currentPath))) {
                 return;
             }
-            const children = await fs.promises.readdir(currentPath);
-            for (const child of children) {
-                await this.traverse(path.join(currentPath, child), results);
-            }
+            await this.traverseDir(currentPath, results);
         }
         else if (stat.isFile() && this.shouldIncludeFile(currentPath)) {
             results.push(currentPath);
+        }
+    }
+    async traverseDir(dirPath, results) {
+        let entries;
+        try {
+            entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        const subdirs = [];
+        for (const entry of entries) {
+            const fullPath = path.join(dirPath, entry.name);
+            if (entry.isDirectory()) {
+                if (!this.excludeDirs.has(entry.name)) {
+                    subdirs.push(fullPath);
+                }
+            }
+            else if (entry.isFile()) {
+                if (this.shouldIncludeFile(fullPath)) {
+                    results.push(fullPath);
+                }
+            }
+            else if (entry.isSymbolicLink()) {
+                // Skip symlinked directories to avoid loops; safely allow symlinked files
+                try {
+                    const st = await fs.promises.stat(fullPath);
+                    if (st.isFile() && this.shouldIncludeFile(fullPath)) {
+                        results.push(fullPath);
+                    }
+                }
+                catch {
+                    // Ignore broken symlinks
+                }
+            }
+        }
+        if (subdirs.length > 0) {
+            await (0, concurrency_1.mapWithConcurrency)(subdirs, 16, async (sub) => {
+                await this.traverseDir(sub, results);
+            });
         }
     }
 }

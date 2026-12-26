@@ -18,6 +18,7 @@ const TYPE_NAMES: Record<string, string> = {
   ".sql": "SQL Schema / Procs (.sql)",
   ".json": "JSON Manifest (.json)",
   ".md": "Markdown (.md)",
+  ".ipynb": "Jupyter Notebook (.ipynb)",
 };
 
 export class SkeletonizerService {
