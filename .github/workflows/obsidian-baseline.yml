@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -23,11 +23,12 @@ jobs:
           repository: Vtheonly/Obsidian_Notes
           path: reference-vault
           persist-credentials: false
+      - name: Install declared development dependencies
+        run: npm install --include=dev --no-audit --no-fund
       - name: Compile existing extension
-        run: |
-          npm install --no-audit --no-fund
-          npm run compile
+        run: npm run compile
       - name: Inventory actual vault and produce integrity manifest
+        if: always()
         run: python3 tests/obsidian_vault_baseline.py reference-vault --output vault-baseline.json
       - name: Upload vault inventory
         if: always()
