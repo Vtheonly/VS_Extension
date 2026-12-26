@@ -38,3 +38,10 @@ These are infrastructure/baseline changes ONLY. The unified UI, parser, transact
 
 ## Known limitations
 The baseline inventory is NOT a parser correctness test; link markers are approximate, not resolved links. No CI result was known when this handoff was first created. GitHub connector permits commits but does not provide an interactive shell; use GitHub Actions for hosted execution and logs.
+
+## CI failure and remediation (2026-12-26)
+- GitHub Actions run 51955065388 **FAILED** at `npm run compile`: `sh: 1: tsc: not found` (exit 127). No compilation or vault inventory passed; no artifact was generated.
+- Root cause: `package.json` had no declared devDependencies despite invoking `tsc` and `tsconfig.json` requiring Node/VS Code types.
+- Commit `2c56e45`: added TypeScript, @types/node, @types/vscode devDependencies.
+- Commit `2f90de8`: use Node 22, install devDependencies, and execute vault inventory with `if: always()` so a compile failure does not hide the fixture integrity report.
+- **Verification pending**: inspect new workflow run and logs. Do not report a green baseline until the workflow finishes successfully. The lockfile has not yet been regenerated and committed; do so in a controlled environment and switch CI to `npm ci` once synchronized.
