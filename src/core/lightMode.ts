@@ -1,23 +1,28 @@
-// Self-contained so the dashboard can run the same rules without a host round trip.
-export function lightSelection(files: string[]): Record<string, boolean> {
-    const core = [
-        /^(?:main|index)\.tsx?$/,
-        /^app\/(?:app|app-shell|providers\/(?:repository|auth|sync)-provider)\.tsx$/,
-        /^core\/rbac\/[^/]+\.ts$/,
-        /^domain\/model\/(?:parent|student|payment|ledger|academic|pricing)\.ts$/,
-        /^domain\/repository\/repository\.ts$/,
-        /^infrastructure\/supabase\/repositories\/supabase-(?:auth-repository|shared-repositories)\.ts$/
+// Embedded in the webview. Keep this function independent of module scope.
+export function lightSelection(files: string[], mode: string, selected: Record<string, boolean> = {}, root = ''): Record<string, boolean> {
+    const skip = [
+        /^features\/settings\/(?:supabase-diagnostics|pricing|configuration)\//,
+        /^features\/settings\/(?:pricing-tab|configuration-tab|theme-editor-modal|danger-zone-card|locked-features-tab|experimental-tab)\.tsx$/,
+        /^shared\/(?:devtools|layout)\//,
+        /^infrastructure\/(?:receipt-pdf|backup|export|offline|excel)\//,
+        /^features\/personnel\/(?:onboarding|dashboards)\//,
+        /^features\/academics\/(?:timetable|clubs|therapy|placement|promotion-cycles)\//,
+        /^features\/workflow\//,
+        /^domain\/(?:identity|calc\/(?:timetable|workflow))\//,
+        /^features\/dashboard\/components\/analytics\/(?:[^/]+-cards?\.tsx|yoy-mock\.ts|info-tip\.tsx|card-header-actions\.tsx|inspector-export\.ts)$/,
+        /^infrastructure\/supabase\/repositories\/supabase-(?:supplier|delivery|inventory|warehouse-task|purchase-request|leave-request|task|chat|shift-schedule|student-narrative|onboarding|calendar|notification|backup|releve)-repositor(?:y|ies)\.ts$/,
+        /^(?:index\.css|vite-env\.d\.ts)$/
     ];
-    const paths = files.map(file => file.replace(/\\/g, '/').toLowerCase());
-    const desktop = paths.some(p => /(?:^|\/)app\/providers\/repository-provider\.tsx$/.test(p)
-        || /(?:^|\/)domain\/repository\/repository\.ts$/.test(p));
-    return Object.fromEntries(files.map((file, i) => {
-        const p = paths[i];
-        const local = p.replace(/^(?:.*\/)?src\//, '');
-        if (desktop) return [file, core.some(rule => rule.test(local))];
-        // A source-only fallback for other projects and separately scanned subfolders.
-        const source = /\.(?:[jt]sx?|py|java|go|rs|php|rb|cs|cpp|c|h|kt|swift|scala|sql)$/.test(p);
-        const noise = /(?:^|\/)(?:out|coverage|vendor|generated|__tests__|tests?|docs|fixtures|mocks?|supabase-diagnostics|devtools|receipt-pdf|backup|export|offline|excel|onboarding|dashboards|settings|layout|timetable|workflow|identity|clubs|therapy|placement|promotion-cycles|analytics)(?:\/|$)/;
-        return [file, source && !noise.test(p) && !/\.(?:min|test|spec|generated|d)\.[^/]+$/.test(p)];
+    const base = root.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+    return Object.fromEntries(files.map(file => {
+        if (selected[file] === false) return [file, false];
+        if (mode !== 'lmts') return [file, true];
+        const relative = file.replace(/\\/g, '/').toLowerCase().replace(/^\.\//, '');
+        const full = base + '/' + relative;
+        const start = full.lastIndexOf('/src/');
+        const local = start < 0 ? relative : full.slice(start + 5);
+        // Keep environment files opt-in even when full-source transforms are disabled.
+        const excluded = /(^|\/)\.env(?:\.|$)/.test(relative) || skip.some(rule => rule.test(local));
+        return [file, !excluded];
     }));
 }
