@@ -3,7 +3,7 @@
   "name": "smart-exporter",
   "displayName": "Smart Exporter & Codebase Purifier",
   "description": "Codebase purification, AST skeletonization, and persistent export pipelines",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "publisher": "mersel",
   "engines": {
     "vscode": "^1.80.0"

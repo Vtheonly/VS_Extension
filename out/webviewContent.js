@@ -613,14 +613,17 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                             <span id="treeStats" style="font-size:12px; font-weight:600; color:var(--success);">Selected: 0 / 0 files</span>
                         </div>
                         <div class="row wrap">
-                            <label for="projectMode"><strong>Modes</strong></label>
-                            <select id="projectMode" style="width:140px">
-                                <option value="standard">Standard</option>
-                                <option value="lmts">LMTS Mode</option>
-                            </select>
+                            <strong>Modes</strong>
+                            <label class="row"><input type="checkbox" id="projectMode"> LMTS</label>
                             <label class="row hidden" id="lightControls"><input type="checkbox" id="lightMode" disabled> <strong>Light Mode</strong></label>
                         </div>
-                        <div id="lightHint" class="hidden" style="color:var(--muted);font-size:12px">Uncheck LMTS exclusions from your selection. Full source stays intact. Use Excluded to review or restore files.</div>
+                        <div id="lightHint" class="hidden">
+                            <div style="color:var(--muted);font-size:12px">Light Mode hides these files from the selection and exports full source. Use Excluded to restore individual files.</div>
+                            <details style="margin-top:6px">
+                                <summary id="lmtsSummary" style="cursor:pointer">LMTS exclusions</summary>
+                                <div id="lmtsList" style="max-height:168px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--vscode-editor-font-family,monospace)"></div>
+                            </details>
+                        </div>
                         <div id="sizeStats" aria-live="polite" style="font-size:12px"></div>
                         <div class="row wrap">
                             <div class="search-wrap">
@@ -916,16 +919,36 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
             return n < 1048576 ? (n / 1024).toFixed(2) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
         }
 
+        var savedFilter = 'all';
+        var lmtsMatches = [];
+        function refreshExclusions() {
+            if (!byId('projectMode').checked) return;
+            var eligible = chooseLightFiles(currentFiles, 'lmts', {}, currentScannedRoot);
+            lmtsMatches = currentFiles.filter(function(f) { return !eligible[f]; });
+            byId('lmtsList').textContent = lmtsMatches.map(function(f) {
+                return formatBytes(fileSizes[f]) + '  ' + f;
+            }).join('\\n') || 'No matching files in this scan.';
+            updateExclusionCount();
+        }
+
+        function updateExclusionCount() {
+            if (!byId('projectMode').checked) return;
+            var excluded = lmtsMatches.filter(function(f) { return !selectionMap[f]; }).length;
+            byId('lmtsSummary').textContent = 'LMTS exclusions · ' + lmtsMatches.length + ' matches' +
+                (previousSelection ? ' · ' + excluded + ' excluded' : '');
+        }
+
         function syncProjectMode() {
-            var lmts = byId('projectMode').value === 'lmts';
+            var lmts = byId('projectMode').checked;
             if (!lmts) setLightMode(false);
+            else refreshExclusions();
             byId('lightControls').classList.toggle('hidden', !lmts);
             byId('lightHint').classList.toggle('hidden', !lmts);
             byId('lightMode').disabled = !lmts || !currentFiles.length;
         }
 
         function setLightMode(enabled) {
-            if (enabled && (byId('projectMode').value !== 'lmts' || !currentFiles.length)) {
+            if (enabled && (!byId('projectMode').checked || !currentFiles.length)) {
                 byId('lightMode').checked = false;
                 return;
             }
@@ -933,6 +956,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
             if (enabled) {
                 if (saveTimer) flushAutoSave();
                 previousSelection = serializeSelection();
+                savedFilter = activeFilterPill;
             }
             ['optPurify', 'optSkeletonize', 'optCleanNotebooks'].forEach(function(id) {
                 var input = byId(id);
@@ -941,11 +965,16 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                 input.disabled = enabled;
             });
             syncSubOptions();
-            var next = enabled ? chooseLightFiles(currentFiles, byId('projectMode').value, previousSelection, currentScannedRoot) : previousSelection;
+            var next = enabled ? chooseLightFiles(currentFiles, 'lmts', previousSelection, currentScannedRoot) : previousSelection;
             if (!enabled) previousSelection = null;
             byId('lightMode').checked = enabled;
+            byId('btnSelectAll').textContent = enabled ? 'Select all incl. exclusions' : 'All';
+            setFilterPill(enabled ? 'selected' : savedFilter, true);
             renderTree(currentFiles, next);
-            if (enabled && !getSelectedFiles().length) showToast('No files remain selected. Check files or folders to include them.', 'warn');
+            if (enabled && !getSelectedFiles().length) {
+                setFilterPill('excluded');
+                showToast('No files remain selected. Check files or folders to include them.', 'warn');
+            }
         }
         var selectionMap = Object.create(null);
         var activeFilterPill = 'all';
@@ -1035,6 +1064,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         }
 
         function updateStats() {
+            updateExclusionCount();
             var total = currentFiles.length;
             var bytes = 0, kept = 0, missing = 0;
             currentFiles.forEach(function(f) {
@@ -1047,7 +1077,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                 formatBytes(bytes-kept) + ' excluded' + (bytes ? ' (' + Math.round(100*(bytes-kept)/bytes) + '%)' : '') +
                 (missing ? ' · ' + missing + ' unknown (omitted from totals)' : '');
             sizes.title = kept + ' / ' + bytes + ' source bytes before formatting';
-            byId('lightMode').disabled = !total || byId('projectMode').value !== 'lmts';
+            byId('lightMode').disabled = !total || !byId('projectMode').checked;
             var selected = 0;
             for (var i = 0; i < total; i++) {
                 if (selectionMap[currentFiles[i]]) selected++;
@@ -1181,6 +1211,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     ? Boolean(savedSelection[f])
                     : true;
             }
+            refreshExclusions();
             var rootContainer = byId('treeRoot');
             if (files.length === 0) {
                 rootContainer.innerHTML = '<div class="empty-state">No exportable files found in this folder.</div>';
@@ -1263,13 +1294,13 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
             filterTimer = setTimeout(applyTreeFilter, 120);
         }
 
-        function setFilterPill(pill) {
+        function setFilterPill(pill, deferRender) {
             activeFilterPill = pill;
             var pills = document.querySelectorAll('[data-pill]');
             for (var i = 0; i < pills.length; i++) {
                 pills[i].classList.toggle('active', pills[i].getAttribute('data-pill') === pill);
             }
-            applyTreeFilter();
+            if (!deferRender) applyTreeFilter();
         }
 
         function serializeSelection() {
@@ -1339,11 +1370,13 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         }
 
         function onFolderCheck(folderCb) {
-            var checked = Boolean(folderCb.checked);
+            // The Selected view contains only checked files, even under mixed parents.
+            var checked = previousSelection && activeFilterPill === 'selected' ? false : Boolean(folderCb.checked);
             var folderPath = folderCb.getAttribute('data-folder-path') || '';
             var prefix = folderPath === '' ? '' : folderPath + '/';
             for (var i = 0; i < currentFiles.length; i++) {
                 var f = currentFiles[i];
+                if (previousSelection && activeFilterPill === 'selected' && !selectionMap[f]) continue;
                 if (folderPath === '' || f.indexOf(prefix) === 0) {
                     selectionMap[f] = checked;
                 }
@@ -1351,7 +1384,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
             var cbs = document.querySelectorAll('.file-cb');
             for (var j = 0; j < cbs.length; j++) {
                 var v = cbs[j].value;
-                if (folderPath === '' || v.indexOf(prefix) === 0) cbs[j].checked = checked;
+                if (folderPath === '' || v.indexOf(prefix) === 0) cbs[j].checked = Boolean(selectionMap[v]);
             }
             updateFolderCheckStates();
             updateStats();
@@ -1825,7 +1858,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
 
                 case 'scanCompleted':
                     if (currentScannedRoot && currentScannedRoot !== msg.rootPath) {
-                        byId('projectMode').value = 'standard';
+                        byId('projectMode').checked = false;
                         syncProjectMode();
                     }
                     var keepLight = previousSelection && currentScannedRoot === msg.rootPath &&
@@ -1837,7 +1870,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     updateWorkspaceBadge(msg.rootPath);
                     populateProfiles(msg.profiles, msg.activeProfile);
                     if (keepLight) {
-                        var defaults = chooseLightFiles(currentFiles, byId('projectMode').value, msg.savedSelection || {}, currentScannedRoot);
+                        var defaults = chooseLightFiles(currentFiles, 'lmts', msg.savedSelection || {}, currentScannedRoot);
                         currentFiles.forEach(function(f) {
                             if (!Object.prototype.hasOwnProperty.call(selectionMap, f)) {
                                 selectionMap[f] = defaults[f];

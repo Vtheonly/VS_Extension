@@ -50,3 +50,30 @@ test('compiled dashboard embeds executable preset and valid JavaScript', () => {
     new Function(script);
     assert.ok(script.includes(lightSelection.toString()));
 });
+
+test('LMTS applies all supplied quick exclusions under arbitrary prefixes only on request', () => {
+    const paths = [
+        'supabase-diagnostics/probe.ts','shared/devtools/a.ts','infrastructure/receipt-pdf/a.ts',
+        'infrastructure/backup/a.ts','infrastructure/export/a.ts','infrastructure/offline/a.ts',
+        ...['reporters','validators','schemas'].map(d=>'infrastructure/excel/import-engine/'+d+'/a.ts'),
+        ...['full-export','data-export','reports'].map(f=>'infrastructure/excel/'+f+'.ts'),
+        'features/personnel/onboarding/a.ts','features/personnel/dashboards/a.ts',
+        'features/dashboard/components/analytics/aging-card.tsx','features/dashboard/components/analytics/yoy-mock.ts',
+        'features/academics/clubs/a.ts','features/academics/therapy/a.ts','features/workflow/a.ts',
+        'domain/calc/workflow/a.ts','domain/identity/a.ts','domain/calc/timetable/a.ts',
+        'features/academics/timetable/a.ts','src/index.css','src/vite-env.d.ts'
+    ].map(f=>'nested/workspace/'+f);
+    assert.ok(Object.values(lightSelection(paths,'standard')).every(Boolean));
+    assert.ok(!Object.values(lightSelection(paths,'lmts')).some(Boolean));
+});
+
+test('LMTS keeps analytics logic and excludes the UI and named Supabase repositories', () => {
+    const keep = ['analytics-derivations','executive-statistics','operational-query-engine','data-inspector-lineage']
+        .map(name=>'features/dashboard/components/analytics/'+name+'.ts');
+    const drop = ['features/settings/general-tab.tsx','features/dashboard/components/analytics/inspector-export.ts',
+        'features/dashboard/components/analytics/info-tip.tsx','features/dashboard/components/analytics/card-header-actions.tsx',
+        'features/academics/promotion-cycles/page.tsx','infrastructure/excel/import-engine/er-matcher.ts',
+        'infrastructure/supabase/repositories/supabase-shift-schedule-repositories.ts'];
+    const result = lightSelection([...keep,...drop],'lmts',{},'C:\\school\\elimtiyaz-desktop\\src');
+    assert.deepEqual(Object.keys(result).filter(f=>result[f]),keep);
+});
