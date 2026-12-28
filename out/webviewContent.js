@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getWebviewContent = getWebviewContent;
+const lightMode_1 = require("./core/lightMode");
 function getWebviewContent(webview, defaultWorkspacePath = '') {
     const cspSource = webview.cspSource;
     const safeDefaultPath = JSON.stringify(defaultWorkspacePath).replace(/</g, '\\u003c');
@@ -436,6 +437,8 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         .ext-tag.ts, .ext-tag.tsx { color: #4da3ff; background: rgba(77, 163, 255, 0.14); }
         .ext-tag.py { color: #56c271; background: rgba(86, 194, 113, 0.14); }
         .ext-tag.md { color: #b48ead; background: rgba(180, 142, 173, 0.15); }
+        .tree-size { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .tree-row { min-width: 260px; }
         .folder-badge {
             font-size: 10px;
             padding: 1px 6px;
@@ -562,7 +565,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         <div class="brand">
             <span class="brand-mark">SE</span>
             <span class="brand-title">Smart Exporter &amp; Codebase Purifier</span>
-            <span class="version-pill">v1.2.3</span>
+            <span class="version-pill">v${require("../package.json").version}</span>
         </div>
         <div class="header-stats">
             <span id="headerWorkspaceBadge" class="stat-pill">No folder loaded</span>
@@ -609,6 +612,11 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                             <h3>Project Files</h3>
                             <span id="treeStats" style="font-size:12px; font-weight:600; color:var(--success);">Selected: 0 / 0 files</span>
                         </div>
+                        <div class="row wrap">
+                            <label class="row"><input type="checkbox" id="lightMode" disabled> <strong>Light Mode</strong></label>
+                            <span style="color:var(--muted);font-size:12px">Core files · full source · adjust any checkbox</span>
+                        </div>
+                        <div id="sizeStats" aria-live="polite" style="font-size:12px"></div>
                         <div class="row wrap">
                             <div class="search-wrap">
                                 <input type="text" id="treeSearch" placeholder="Filter by filename or path... (Esc clears)">
@@ -683,7 +691,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                             <div class="form-group">
                                 <label for="skelMode">Skeleton Level</label>
                                 <select id="skelMode" disabled>
-                                    <option value="light" selected>Light (Functions &gt; 25 lines)</option>
+                                    <option value="light" selected>Strip functions over 25 lines</option>
                                     <option value="medium">Medium (Folders &gt; 200 lines)</option>
                                     <option value="full">Full (All functions &amp; methods)</option>
                                 </select>
@@ -892,6 +900,36 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         var exportMode = 'folder';
         var currentScannedRoot = '';
         var currentFiles = [];
+        var fileSizes = Object.create(null);
+        var previousSelection = null;
+        var previousOptions = {};
+        var chooseLightFiles = ${lightMode_1.lightSelection.toString()};
+
+        function formatBytes(n) {
+            if (!Number.isFinite(n)) return 'Unknown';
+            if (n < 1024) return n + ' B';
+            return n < 1048576 ? (n / 1024).toFixed(2) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+        }
+
+        function setLightMode(enabled) {
+            if (enabled === Boolean(previousSelection)) return;
+            if (enabled) {
+                if (saveTimer) flushAutoSave();
+                previousSelection = serializeSelection();
+            }
+            ['optPurify', 'optSkeletonize', 'optCleanNotebooks'].forEach(function(id) {
+                var input = byId(id);
+                if (enabled) previousOptions[id] = input.checked;
+                input.checked = enabled ? false : previousOptions[id];
+                input.disabled = enabled;
+            });
+            syncSubOptions();
+            var next = enabled ? chooseLightFiles(currentFiles) : previousSelection;
+            if (!enabled) previousSelection = null;
+            byId('lightMode').checked = enabled;
+            renderTree(currentFiles, next);
+            if (enabled && !getSelectedFiles().length) showToast('No core matches. Check files manually or turn off Light Mode.', 'warn');
+        }
         var selectionMap = Object.create(null);
         var activeFilterPill = 'all';
         var saveTimer = null;
@@ -981,6 +1019,18 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
 
         function updateStats() {
             var total = currentFiles.length;
+            var bytes = 0, kept = 0, missing = 0;
+            currentFiles.forEach(function(f) {
+                if (!Number.isFinite(fileSizes[f])) { missing++; return; }
+                bytes += fileSizes[f];
+                if (selectionMap[f]) kept += fileSizes[f];
+            });
+            var sizes = byId('sizeStats');
+            sizes.textContent = formatBytes(kept) + ' selected / ' + formatBytes(bytes) + ' scanned · ' +
+                formatBytes(bytes-kept) + ' excluded' + (bytes ? ' (' + Math.round(100*(bytes-kept)/bytes) + '%)' : '') +
+                (missing ? ' · ' + missing + ' unknown (omitted from totals)' : '');
+            sizes.title = kept + ' / ' + bytes + ' source bytes before formatting';
+            byId('lightMode').disabled = !total;
             var selected = 0;
             for (var i = 0; i < total; i++) {
                 if (selectionMap[currentFiles[i]]) selected++;
@@ -988,7 +1038,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
             var label = 'Selected: ' + selected + ' / ' + total + ' files';
             byId('treeStats').textContent = label;
             var hdr = byId('headerSelectedBadge');
-            if (hdr) hdr.textContent = selected + ' / ' + total + ' selected';
+            if (hdr) hdr.textContent = selected + ' / ' + total + ' selected · ' + formatBytes(kept);
         }
 
         function updateFolderCheckStates() {
@@ -999,7 +1049,11 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                 var slash = f.lastIndexOf('/');
                 while (slash !== -1) {
                     var dp = f.slice(0, slash);
-                    if (!counts[dp]) counts[dp] = { total: 0, checked: 0 };
+                    if (!counts[dp]) counts[dp] = { total: 0, checked: 0, bytes: 0, kept: 0, missing: 0 };
+                    if (Number.isFinite(fileSizes[f])) {
+                        counts[dp].bytes += fileSizes[f];
+                        if (isSel) counts[dp].kept += fileSizes[f];
+                    } else counts[dp].missing++;
                     counts[dp].total++;
                     if (isSel) counts[dp].checked++;
                     slash = f.lastIndexOf('/', slash - 1);
@@ -1014,6 +1068,9 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                 fcb.checked = c.checked === c.total;
                 fcb.indeterminate = c.checked > 0 && c.checked < c.total;
                 var badge = byId('badge-' + fcb.getAttribute('data-fid'));
+                var size = byId('size-' + fcb.getAttribute('data-fid'));
+                size.textContent = formatBytes(c.kept) + ' / ' + formatBytes(c.bytes) + (c.missing ? ' + ?' : '');
+                size.title = c.kept + ' selected / ' + c.bytes + ' scanned bytes · ' + c.missing + ' unknown';
                 if (badge) badge.textContent = c.checked + '/' + c.total;
             }
         }
@@ -1066,6 +1123,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     '<span class="chevron" id="ch-', fid, '" data-toggle-fid="', fid, '">&#9660;</span>',
                     '<input type="checkbox" class="folder-cb" data-fid="', fid, '" data-folder-path="', safePath, '"', allChk ? ' checked' : '', '>',
                     '<span class="node-name" data-toggle-fid="', fid, '">', escHtml(dName), '/</span>',
+                    '<span class="tree-size" id="size-', fid, '"></span>',
                     '<span class="folder-badge" id="badge-', fid, '">', dir.checkedFiles, '/', dir.totalFiles, '</span>',
                     '</div>',
                     '<div id="', fid, '" class="folder-group">'
@@ -1089,6 +1147,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     '<div class="tree-row" style="padding-left:20px;">',
                     '<input type="checkbox" class="file-cb" value="', safeF, '"', isChecked ? ' checked' : '', '>',
                     '<span class="node-name">', escHtml(filename), '</span>',
+                    '<span class="tree-size" title="', Number.isFinite(fileSizes[f]) ? fileSizes[f] + ' bytes' : 'Unknown', '">', formatBytes(fileSizes[f]), '</span>',
                     ext ? '<span class="ext-tag ' + extClass(ext) + '">' + escHtml(ext) + '</span>' : '',
                     '</div></li>'
                 );
@@ -1206,6 +1265,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         }
 
         function flushAutoSave() {
+            if (previousSelection) return;
             if (saveTimer) {
                 clearTimeout(saveTimer);
                 saveTimer = null;
@@ -1221,6 +1281,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         }
 
         function scheduleAutoSave() {
+            if (previousSelection) return;
             if (!currentScannedRoot) return;
             if (saveTimer) clearTimeout(saveTimer);
             saveTimer = setTimeout(flushAutoSave, 250);
@@ -1640,9 +1701,14 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
             if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
             var input = byId('newProfileName');
             var custom = String(input.value || '').trim();
+            if (previousSelection && (!custom || Array.from(byId('selectionProfile').options).some(function(o) { return o.value === custom; }))) {
+                showToast('Enter a new profile name to save this temporary selection.', 'warn');
+                return;
+            }
             var profile = custom || byId('selectionProfile').value || 'default';
             if (custom) input.value = '';
             vscode.postMessage({
+                keepActive: Boolean(previousSelection),
                 command: 'saveSelectionState',
                 rootPath: currentScannedRoot,
                 selectionMap: serializeSelection(),
@@ -1668,6 +1734,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         bind('btnExpandAll', 'click', function () { toggleAllFolders(true); });
         bind('btnCollapseAll', 'click', function () { toggleAllFolders(false); });
 
+        bind('lightMode', 'change', function () { setLightMode(this.checked); });
         bind('optPurify', 'change', syncSubOptions);
         bind('optSkeletonize', 'change', syncSubOptions);
         bind('btnPreviewReduction', 'click', triggerPreviewReduction);
@@ -1739,11 +1806,21 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     break;
 
                 case 'scanCompleted':
+                    var keepLight = previousSelection && currentScannedRoot === msg.rootPath &&
+                        (msg.activeProfile || 'default') === byId('selectionProfile').value;
+                    if (!keepLight) setLightMode(false);
+                    fileSizes = Object.assign(Object.create(null), msg.fileSizes);
                     currentScannedRoot = msg.rootPath;
                     currentFiles = msg.files || [];
                     updateWorkspaceBadge(msg.rootPath);
                     populateProfiles(msg.profiles, msg.activeProfile);
-                    renderTree(currentFiles, msg.savedSelection);
+                    if (keepLight) {
+                        var defaults = chooseLightFiles(currentFiles);
+                        currentFiles.forEach(function(f) {
+                            if (!Object.prototype.hasOwnProperty.call(selectionMap, f)) selectionMap[f] = defaults[f];
+                        });
+                    }
+                    renderTree(currentFiles, keepLight ? selectionMap : msg.savedSelection);
                     break;
 
                 case 'profilesUpdated':
@@ -1751,6 +1828,8 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     break;
 
                 case 'selectionLoaded':
+                    setLightMode(false);
+                    fileSizes = Object.assign(Object.create(null), msg.fileSizes);
                     if (msg.files) currentFiles = msg.files;
                     renderTree(currentFiles, msg.selection);
                     showToast('Profile loaded.', 'ok');
@@ -1760,7 +1839,17 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     if (msg.rootPath !== currentScannedRoot) break;
                     var currentProf = byId('selectionProfile').value || 'default';
                     if (msg.profile && msg.profile !== currentProf) break;
+                    Object.assign(fileSizes, msg.fileSizes);
                     var synced = msg.selection || {};
+                    if (previousSelection) {
+                        Object.assign(previousSelection, synced);
+                        Object.keys(msg.fileSizes || {}).forEach(function(f) {
+                            if (!currentFiles.includes(f) && synced[f]) currentFiles.push(f);
+                            selectionMap[f] = Boolean(synced[f]);
+                        });
+                        renderTree(currentFiles, selectionMap);
+                        break;
+                    }
                     var currentSet = Object.create(null);
                     for (var i = 0; i < currentFiles.length; i++) currentSet[currentFiles[i]] = true;
                     var addedNew = false;

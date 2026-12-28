@@ -1,3 +1,4 @@
+import { fileSizes } from './services/FileSizes';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -330,6 +331,7 @@ export function activate(context: vscode.ExtensionContext) {
                         command: 'selectionSynced',
                         rootPath,
                         profile,
+                        fileSizes: await fileSizes(rootPath, items.map(item => item.relPath)),
                         selection: result.files
                     });
                 }
@@ -403,6 +405,7 @@ export function activate(context: vscode.ExtensionContext) {
             const scannedFiles = await scanWorkspaceFiles(rootPath, saved);
             currentPanel.webview.postMessage({
                 command: 'scanCompleted',
+                fileSizes: await fileSizes(rootPath, scannedFiles),
                 files: scannedFiles,
                 savedSelection: saved || {},
                 profiles: allProfiles,
@@ -468,6 +471,7 @@ export function activate(context: vscode.ExtensionContext) {
 
                             panel.webview.postMessage({
                                 command: 'scanCompleted',
+                                fileSizes: await fileSizes(wsPath, relativeFiles),
                                 files: relativeFiles,
                                 savedSelection: savedSelection || {},
                                 profiles,
@@ -532,6 +536,7 @@ export function activate(context: vscode.ExtensionContext) {
 
                         panel.webview.postMessage({
                             command: 'scanCompleted',
+                            fileSizes: await fileSizes(message.path, relativeFiles),
                             files: relativeFiles,
                             savedSelection: savedSelection || {},
                             profiles,
@@ -550,6 +555,14 @@ export function activate(context: vscode.ExtensionContext) {
                     try {
                         const profile = message.profile || 'default';
                         await stateManager.saveSelection(message.rootPath, message.selectionMap, profile);
+                        if (message.keepActive) {
+                            panel.webview.postMessage({
+                                command: 'profilesUpdated',
+                                profiles: await stateManager.listProfiles(message.rootPath),
+                                activeProfile: getActiveProfile(context, message.rootPath)
+                            });
+                            break;
+                        }
                         activeDashboardRoot = message.rootPath;
                         activeDashboardProfile = profile;
                         await setActiveProfile(context, message.rootPath, profile);
@@ -578,6 +591,7 @@ export function activate(context: vscode.ExtensionContext) {
                         const relativeFiles = await scanWorkspaceFiles(message.rootPath, selection);
                         panel.webview.postMessage({
                             command: 'selectionLoaded',
+                            fileSizes: await fileSizes(message.rootPath, relativeFiles),
                             files: relativeFiles,
                             selection: selection || {}
                         });

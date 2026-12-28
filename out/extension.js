@@ -35,6 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.activate = activate;
 exports.deactivate = deactivate;
+const FileSizes_1 = require("./services/FileSizes");
 const vscode = __importStar(require("vscode"));
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
@@ -314,6 +315,7 @@ function activate(context) {
                     command: 'selectionSynced',
                     rootPath,
                     profile,
+                    fileSizes: await (0, FileSizes_1.fileSizes)(rootPath, items.map(item => item.relPath)),
                     selection: result.files
                 });
             }
@@ -374,6 +376,7 @@ function activate(context) {
             const scannedFiles = await scanWorkspaceFiles(rootPath, saved);
             currentPanel.webview.postMessage({
                 command: 'scanCompleted',
+                fileSizes: await (0, FileSizes_1.fileSizes)(rootPath, scannedFiles),
                 files: scannedFiles,
                 savedSelection: saved || {},
                 profiles: allProfiles,
@@ -421,6 +424,7 @@ function activate(context) {
                             const relativeFiles = await scanWorkspaceFiles(wsPath, savedSelection);
                             panel.webview.postMessage({
                                 command: 'scanCompleted',
+                                fileSizes: await (0, FileSizes_1.fileSizes)(wsPath, relativeFiles),
                                 files: relativeFiles,
                                 savedSelection: savedSelection || {},
                                 profiles,
@@ -481,6 +485,7 @@ function activate(context) {
                         const relativeFiles = await scanWorkspaceFiles(message.path, savedSelection);
                         panel.webview.postMessage({
                             command: 'scanCompleted',
+                            fileSizes: await (0, FileSizes_1.fileSizes)(message.path, relativeFiles),
                             files: relativeFiles,
                             savedSelection: savedSelection || {},
                             profiles,
@@ -499,6 +504,14 @@ function activate(context) {
                     try {
                         const profile = message.profile || 'default';
                         await stateManager.saveSelection(message.rootPath, message.selectionMap, profile);
+                        if (message.keepActive) {
+                            panel.webview.postMessage({
+                                command: 'profilesUpdated',
+                                profiles: await stateManager.listProfiles(message.rootPath),
+                                activeProfile: getActiveProfile(context, message.rootPath)
+                            });
+                            break;
+                        }
                         activeDashboardRoot = message.rootPath;
                         activeDashboardProfile = profile;
                         await setActiveProfile(context, message.rootPath, profile);
@@ -525,6 +538,7 @@ function activate(context) {
                         const relativeFiles = await scanWorkspaceFiles(message.rootPath, selection);
                         panel.webview.postMessage({
                             command: 'selectionLoaded',
+                            fileSizes: await (0, FileSizes_1.fileSizes)(message.rootPath, relativeFiles),
                             files: relativeFiles,
                             selection: selection || {}
                         });
