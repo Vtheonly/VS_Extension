@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getWebviewContent = getWebviewContent;
+const elImtiyazProfile_1 = require("./core/elImtiyazProfile");
 const lightMode_1 = require("./core/lightMode");
 function getWebviewContent(webview, defaultWorkspacePath = '') {
     const cspSource = webview.cspSource;
@@ -614,14 +615,14 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                         </div>
                         <div class="row wrap">
                             <strong>Modes</strong>
-                            <label class="row"><input type="checkbox" id="projectMode"> LMTS</label>
+                            <label class="row"><input type="checkbox" id="projectMode"> El-Imtiyaz</label>
                             <label class="row hidden" id="lightControls"><input type="checkbox" id="lightMode" disabled> <strong>Light Mode</strong></label>
                         </div>
                         <div id="lightHint" class="hidden">
-                            <div style="color:var(--muted);font-size:12px">Light Mode hides these files from the selection and exports full source. Use Excluded to restore individual files.</div>
+                            <div style="color:var(--muted);font-size:12px">Light Mode keeps files in the lean profile that pass the El-Imtiyaz exclusions. Use Excluded to add files back. Selected files export in full.</div>
                             <details style="margin-top:6px">
-                                <summary id="lmtsSummary" style="cursor:pointer">LMTS exclusions</summary>
-                                <div id="lmtsList" style="max-height:168px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--vscode-editor-font-family,monospace)"></div>
+                                <summary id="elImtiyazSummary" style="cursor:pointer">El-Imtiyaz exclusions</summary>
+                                <div id="elImtiyazList" style="max-height:168px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--vscode-editor-font-family,monospace)"></div>
                             </details>
                         </div>
                         <div id="sizeStats" aria-live="polite" style="font-size:12px"></div>
@@ -911,7 +912,11 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         var fileSizes = Object.create(null);
         var previousSelection = null;
         var previousOptions = {};
-        var chooseLightFiles = ${lightMode_1.lightSelection.toString()};
+        var leanProfile = new Set(${JSON.stringify([...elImtiyazProfile_1.elImtiyazProfile]).replace(/</g, '\\u003c')});
+        var intersectSelection = ${lightMode_1.lightSelection.toString()};
+        function chooseLightFiles(files, mode, selected, root) {
+            return intersectSelection(files, mode, selected, root, leanProfile);
+        }
 
         function formatBytes(n) {
             if (!Number.isFinite(n)) return 'Unknown';
@@ -920,12 +925,12 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
         }
 
         var savedFilter = 'all';
-        var lmtsMatches = [];
+        var elImtiyazMatches = [];
         function refreshExclusions() {
             if (!byId('projectMode').checked) return;
-            var eligible = chooseLightFiles(currentFiles, 'lmts', {}, currentScannedRoot);
-            lmtsMatches = currentFiles.filter(function(f) { return !eligible[f]; });
-            byId('lmtsList').textContent = lmtsMatches.map(function(f) {
+            var eligible = chooseLightFiles(currentFiles, 'el-imtiyaz', {}, currentScannedRoot);
+            elImtiyazMatches = currentFiles.filter(function(f) { return !eligible[f]; });
+            byId('elImtiyazList').textContent = elImtiyazMatches.map(function(f) {
                 return formatBytes(fileSizes[f]) + '  ' + f;
             }).join('\\n') || 'No matching files in this scan.';
             updateExclusionCount();
@@ -933,18 +938,18 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
 
         function updateExclusionCount() {
             if (!byId('projectMode').checked) return;
-            var excluded = lmtsMatches.filter(function(f) { return !selectionMap[f]; }).length;
-            byId('lmtsSummary').textContent = 'LMTS exclusions · ' + lmtsMatches.length + ' matches' +
+            var excluded = elImtiyazMatches.filter(function(f) { return !selectionMap[f]; }).length;
+            byId('elImtiyazSummary').textContent = 'El-Imtiyaz exclusions · ' + elImtiyazMatches.length + ' matches' +
                 (previousSelection ? ' · ' + excluded + ' excluded' : '');
         }
 
         function syncProjectMode() {
-            var lmts = byId('projectMode').checked;
-            if (!lmts) setLightMode(false);
+            var elImtiyaz = byId('projectMode').checked;
+            if (!elImtiyaz) setLightMode(false);
             else refreshExclusions();
-            byId('lightControls').classList.toggle('hidden', !lmts);
-            byId('lightHint').classList.toggle('hidden', !lmts);
-            byId('lightMode').disabled = !lmts || !currentFiles.length;
+            byId('lightControls').classList.toggle('hidden', !elImtiyaz);
+            byId('lightHint').classList.toggle('hidden', !elImtiyaz);
+            byId('lightMode').disabled = !elImtiyaz || !currentFiles.length;
         }
 
         function setLightMode(enabled) {
@@ -965,7 +970,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                 input.disabled = enabled;
             });
             syncSubOptions();
-            var next = enabled ? chooseLightFiles(currentFiles, 'lmts', previousSelection, currentScannedRoot) : previousSelection;
+            var next = enabled ? chooseLightFiles(currentFiles, 'el-imtiyaz', previousSelection, currentScannedRoot) : previousSelection;
             if (!enabled) previousSelection = null;
             byId('lightMode').checked = enabled;
             byId('btnSelectAll').textContent = enabled ? 'Select all incl. exclusions' : 'All';
@@ -1870,7 +1875,7 @@ function getWebviewContent(webview, defaultWorkspacePath = '') {
                     updateWorkspaceBadge(msg.rootPath);
                     populateProfiles(msg.profiles, msg.activeProfile);
                     if (keepLight) {
-                        var defaults = chooseLightFiles(currentFiles, 'lmts', msg.savedSelection || {}, currentScannedRoot);
+                        var defaults = chooseLightFiles(currentFiles, 'el-imtiyaz', msg.savedSelection || {}, currentScannedRoot);
                         currentFiles.forEach(function(f) {
                             if (!Object.prototype.hasOwnProperty.call(selectionMap, f)) {
                                 selectionMap[f] = defaults[f];

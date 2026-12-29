@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.lightSelection = lightSelection;
-// Embedded in the dashboard. Only an explicit LMTS choice activates these rules.
-function lightSelection(files, mode, selected = {}, root = '') {
+const elImtiyazProfile_1 = require("./elImtiyazProfile");
+// Embedded in the dashboard. Only an explicit El-Imtiyaz choice activates these rules.
+function lightSelection(files, mode, selected = {}, root = '', profile = elImtiyazProfile_1.elImtiyazProfile) {
     const skip = [
         /\/supabase-diagnostics\//,
         /\/features\/settings\/(?:pricing\/|configuration\/|.*\.tsx$)/,
@@ -21,11 +22,20 @@ function lightSelection(files, mode, selected = {}, root = '') {
     return Object.fromEntries(files.map(file => {
         if (selected[file] === false)
             return [file, false];
-        if (mode !== 'lmts')
+        if (mode !== 'el-imtiyaz')
             return [file, true];
         const relative = file.replace(/\\/g, '/').toLowerCase().replace(/^\.\//, '');
-        const full = '/' + (base || 'src') + '/' + relative;
-        return [file, !skip.some(rule => rule.test(full))];
+        const full = '/' + base + '/' + relative;
+        const prefix = '/elimtiyaz-desktop/src/';
+        const index = full.lastIndexOf(prefix);
+        let key = relative;
+        if (index >= 0)
+            key = full.slice(index + prefix.length);
+        else if (relative.startsWith('src/'))
+            key = relative.slice(4);
+        else if (base.includes('/src/'))
+            key = full.slice(full.lastIndexOf('/src/') + 5);
+        return [file, profile.has(key) && !skip.some(rule => rule.test('/src/' + key))];
     }));
 }
 //# sourceMappingURL=lightMode.js.map
